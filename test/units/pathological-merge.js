@@ -76,6 +76,20 @@ function createEmptyMergeSourcePattern(sources, merges) {
 }
 
 
+// `count` copies of `item` joined by `separator` - builds sequence keys whose
+// aliases fan out to far more text than the document itself holds.
+function repeatJoin(item, count, separator) {
+  var items = [];
+  var i;
+
+  for (i = 0; i < count; i++) {
+    items.push(item);
+  }
+
+  return items.join(separator);
+}
+
+
 describe('Pathological tests', function () {
   // Generating the documents below is the only slow part; without the merge-key
   // cap these loads would run for minutes instead of failing fast.
@@ -138,6 +152,65 @@ describe('Pathological tests', function () {
 
       assert.strictEqual(Object.keys(doc.b).length, 10);
       assert.strictEqual(doc.b.k9, 0);
+    });
+  });
+
+  describe('Sequence key aliases', function () {
+    it('loads a sequence key with large string alias fan-out without expanding it', function () {
+      // Unbounded stringification would create a key with over 10 billion characters.
+      var source = 'scalar: &s ' + 'x'.repeat(100000) + '\n' +
+        '? [' + repeatJoin('*s', 100000, ', ') + ']\n: value\n';
+
+      assert.doesNotThrow(function () { yaml.load(source); });
+
+      var doc = yaml.load(source);
+      var key = 'x'.repeat(256) + '...';
+
+      assert.strictEqual(doc[key], 'value');
+      assert.deepStrictEqual(Object.keys(doc), [ 'scalar', key ]);
+    });
+
+    // A large flat sequence reused as a key through an alias in many mappings:
+    // every key used to be the full join of the anchored sequence.
+    it('bounds the number of items stringified from an aliased sequence key', function () {
+      var lines = [ 'seq: &a [' + repeatJoin('x', 50000, ', ') + ']', 'maps:' ];
+      var i;
+
+      for (i = 0; i < 2000; i++) {
+        lines.push('  - ? *a');
+        lines.push('    : ' + i);
+      }
+
+      var doc = yaml.load(lines.join('\n') + '\n');
+      var key = repeatJoin('x', 20, ',') + '...';
+
+      assert.strictEqual(doc.seq.length, 50000);
+      assert.strictEqual(doc.maps.length, 2000);
+      assert.deepStrictEqual(Object.keys(doc.maps[0]), [ key ]);
+      assert.strictEqual(doc.maps[1999][key], 1999);
+    });
+
+    it('keeps the string identity of small sequence keys', function () {
+      assert.deepStrictEqual(Object.keys(yaml.load('? [a, b]\n: v\n')), [ 'a,b' ]);
+      assert.deepStrictEqual(Object.keys(yaml.load('? [a, ~, {b: 1}]\n: v\n')), [ 'a,,[object Object]' ]);
+      assert.deepStrictEqual(Object.keys(yaml.load('? [' + repeatJoin('a', 20, ', ') + ']\n: v\n')),
+        [ repeatJoin('a', 20, ',') ]);
+      assert.deepStrictEqual(Object.keys(yaml.load('? [' + repeatJoin('a', 21, ', ') + ']\n: v\n')),
+        [ repeatJoin('a', 20, ',') + '...' ]);
+    });
+
+    it('still rejects nested arrays inside keys, also through aliases', function () {
+      assertYamlException(function () {
+        yaml.load('a: &a [x]\n? [b, *a]\n: v\n');
+      }, /nested arrays are not supported inside keys/);
+    });
+
+    it('does not stringify binary keys', function () {
+      assertYamlException(function () {
+        yaml.load('? !!binary AAEC\n: v\n');
+      }, /binary keys are not supported/);
+
+      assert.deepStrictEqual(Object.keys(yaml.load('? [a, !!binary AAEC]\n: v\n')), [ 'a,[Binary]' ]);
     });
   });
 });

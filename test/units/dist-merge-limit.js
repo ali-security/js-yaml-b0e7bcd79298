@@ -55,3 +55,27 @@ describe('dist bundles - maxTotalMergeKeys', function () {
     assert.notStrictEqual(src.indexOf('merge keys exceeded maxTotalMergeKeys'), -1);
   });
 });
+
+
+describe('dist bundles - sequence key aliases', function () {
+  this.timeout(10000);
+
+  var source = 'scalar: &s ' + 'x'.repeat(100000) + '\n' +
+    '? [' + new Array(100001).join('*s, ') + '*s]\n: value\n';
+  var key = 'x'.repeat(256) + '...';
+
+  it('dist/js-yaml.js bounds sequence key stringification', function () {
+    assert.strictEqual(umd.load(source)[key], 'value');
+  });
+
+  it('dist/js-yaml.min.js bounds sequence key stringification', function () {
+    assert.strictEqual(min.load(source)[key], 'value');
+  });
+
+  it('dist/js-yaml.mjs carries the sequence key bound', function () {
+    var src = fs.readFileSync(path.resolve(__dirname, '../../dist/js-yaml.mjs'), 'utf8');
+
+    assert.notStrictEqual(src.indexOf('MAX_SEQ_KEY_LENGTH'), -1);
+    assert.notStrictEqual(src.indexOf('binary keys are not supported'), -1);
+  });
+});
